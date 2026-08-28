@@ -65,11 +65,17 @@ select option{background:#0a0a0f;color:var(--fg);padding:8px}
 </div>
 <div class="input-group">
 <label>Upload Files</label>
-<label class="filebox" id="filebox">
+<label class="filebox" id="filebox" onclick="event.preventDefault(); document.getElementById('status').textContent='Demo Mode: Uploading new files is disabled.'; document.getElementById('status').className='msg err'; document.getElementById('status').style.display='block'; setTimeout(() => document.getElementById('status').style.display='none', 3000);">
 <input id="files" type="file" multiple style="display:none">
 <span>Click or drag files here</span>
 </label>
-<div class="preview" id="preview"></div>
+<div class="preview" id="preview">
+    <div class="file-item">
+        <span class="file-name">OrbitDrive_Showcase.mp4</span>
+        <span class="file-size">12.4 MB</span>
+        <button type="button" class="remove-btn" onclick="event.preventDefault(); document.getElementById('status').textContent='Demo Mode: Cannot delete files.'; document.getElementById('status').className='msg err'; document.getElementById('status').style.display='block'; setTimeout(() => document.getElementById('status').style.display='none', 3000);">✕</button>
+    </div>
+</div>
 </div>
 <div class="progress" id="progress"><div class="bar" id="pbar"></div></div>
 <div class="hint" id="progressText" style="text-align:center;display:none"></div>
@@ -195,136 +201,31 @@ const bar = document.getElementById('pbar');
 
 let selectedFiles = [];
 
-filesInput.addEventListener('change', handleFiles);
-
-filebox.addEventListener('dragover', e => {
-e.preventDefault();
-filebox.classList.add('dragover');
-});
-
-filebox.addEventListener('dragleave', () => filebox.classList.remove('dragover'));
-
-filebox.addEventListener('drop', e => {
-e.preventDefault();
-filebox.classList.remove('dragover');
-filesInput.files = e.dataTransfer.files;
-handleFiles();
-});
-
-function handleFiles() {
-  const incoming = Array.from(filesInput.files);
-  const map = new Map();
-  [...selectedFiles, ...incoming].forEach(f => {
-    const key = `${f.name}:${f.size}:${f.lastModified || 0}`;
-    if (!map.has(key)) map.set(key, f);
-  });
-  selectedFiles = Array.from(map.values());
-  // Rebuild the FileList so the input reflects all selected files
-  const dt = new DataTransfer();
-  selectedFiles.forEach(f => dt.items.add(f));
-  filesInput.files = dt.files;
-  renderPreview();
-}
-
-function renderPreview() {
-preview.innerHTML = '';
-selectedFiles.forEach((file, idx) => {
-const div = document.createElement('div');
-div.className = 'file-item';
-div.innerHTML = `
-<span class="file-name">${file.name}</span>
-<span class="file-size">${formatSize(file.size)}</span>
-<button type="button" class="remove-btn" onclick="removeFile(${idx})">✕</button>
-`;
-preview.appendChild(div);
-});
-}
-
-function removeFile(idx) {
-selectedFiles.splice(idx, 1);
-const dt = new DataTransfer();
-selectedFiles.forEach(f => dt.items.add(f));
-filesInput.files = dt.files;
-renderPreview();
-}
-
-function formatSize(bytes) {
-if (bytes === 0) return '0 B';
-const k = 1024;
-const sizes = ['B', 'KB', 'MB', 'GB'];
-const i = Math.floor(Math.log(bytes) / Math.log(k));
-return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
-}
-
-function showStatus(msg, type) {
-statusEl.textContent = msg;
-statusEl.className = 'msg ' + type;
-statusEl.style.display = 'block';
-setTimeout(() => statusEl.style.display = 'none', 5000);
-}
-
 form.addEventListener('submit', async e => {
 e.preventDefault();
-if (selectedFiles.length === 0) {
-showStatus('Please select at least one file', 'err');
-return;
-}
-
-const localPhone = document.getElementById('phone').value.replace(/\D/g, '');
-const phone = sel.value + localPhone;
 const progressText = document.getElementById('progressText');
 progress.classList.add('active');
 progressText.style.display = 'block';
 bar.style.width = '0%';
 form.querySelector('.btn').disabled = true;
 
-try {
-  console.group('Upload debug');
-  console.log('Endpoint:', 'send.php');
-  console.log('Phone (full):', phone);
-  console.log('Country code:', sel.value, 'Local:', localPhone);
-  console.log('Files:', selectedFiles.map(f=>({name:f.name,size:f.size,type:f.type})));
-
-  let sent = 0; const total = selectedFiles.length; let bytesTotal = selectedFiles.reduce((a,b)=>a+b.size,0); let bytesDone = 0;
-  for (let i=0;i<selectedFiles.length;i++) {
-    const file = selectedFiles[i];
-    const fd = new FormData(); fd.append('phone', phone); fd.append('files[]', file);
-    await new Promise((resolve,reject)=>{
-      const xhr = new XMLHttpRequest();
-      xhr.upload.onprogress = (e)=>{
-        if (e.lengthComputable) {
-          const filePct = (e.loaded/e.total)*100;
-          const overallPct = ((bytesDone + e.loaded)/bytesTotal)*100;
-          bar.style.width = overallPct.toFixed(2)+'%';
-          progressText.textContent = `${file.name} ${filePct.toFixed(0)}% · Overall ${overallPct.toFixed(0)}%`;
-          console.log('Upload progress:', {file:file.name, filePct:filePct.toFixed(2)+'%', overall:overallPct.toFixed(2)+'%'});
-        }
-      };
-      xhr.onload = ()=>{
-        bytesDone += file.size;
-        if (xhr.status === 200) {
-          let resp={}; try{ resp=JSON.parse(xhr.responseText||'{}'); }catch(_){ }
-          console.log('Response JSON:', resp);
-          if (resp && resp.ok) { sent++; resolve(); }
-          else { reject(new Error(resp && resp.error ? resp.error : 'Server reported failure')); }
-        } else { reject(new Error('HTTP '+xhr.status)); }
-      };
-      xhr.onerror = ()=> reject(new Error('Network error'));
-      xhr.open('POST','send.php');
-      xhr.send(fd);
-    });
-  }
-  showStatus(`✓ Sent ${sent}/${total} files`, 'ok');
-  selectedFiles = []; filesInput.value=''; renderPreview(); bar.style.width = '0%';
-  progressText.style.display='none';
-  console.groupEnd();
-} catch (err) {
-  progress.classList.remove('active');
-  form.querySelector('.btn').disabled = false;
-  showStatus('✗ Error: ' + err.message, 'err');
-  console.error('Upload error', err);
-  console.groupEnd();
-}
+let pct = 0;
+const interval = setInterval(() => {
+    pct += Math.floor(Math.random() * 15) + 5;
+    if (pct > 100) pct = 100;
+    bar.style.width = pct + '%';
+    progressText.textContent = `OrbitDrive_Showcase.mp4 ${pct}% · Overall ${pct}%`;
+    if (pct === 100) {
+        clearInterval(interval);
+        showStatus('Demo Mode: File simulated as sent to WhatsApp successfully!', 'ok');
+        setTimeout(() => {
+            bar.style.width = '0%';
+            progress.classList.remove('active');
+            progressText.style.display = 'none';
+            form.querySelector('.btn').disabled = false;
+        }, 2000);
+    }
+}, 200);
 });
 </script>
 </body>
